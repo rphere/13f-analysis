@@ -1,0 +1,55 @@
+name: Keep Streamlit app awake
+
+on:
+  schedule:
+    # GitHub cron runs in UTC and ignores daylight saving.
+    # 13:00 UTC = 6am PDT (5am PST). Extra runs keep the gap under
+    # Streamlit Cloud's 12-hour inactivity limit.
+    - cron: "0 5,13,21 * * *"
+  workflow_dispatch: {}
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Install Playwright
+        run: |
+          pip install playwright
+          python -m playwright install --with-deps chromium
+
+      - name: Open the app in a real browser
+        env:
+          APP_URL: https://13f-analysis.streamlit.app/
+        run: |
+          python - <<'PY'
+          import os
+          from playwright.sync_api import sync_playwright
+
+          url = os.environ["APP_URL"]
+          with sync_playwright() as p:
+              browser = p.chromium.launch()
+              page = browser.new_page()
+              page.goto(url, wait_until="domcontentloaded", timeout=120_000)
+              page.wait_for_timeout(10_000)
+
+              wake = page.get_by_role("button", name="Yes, get this app back up!")
+              if wake.count() > 0:
+                  print("App was asleep; waking it.")
+                  wake.first.click()
+                  page.wait_for_timeout(90_000)
+              else:
+                  print("App was already awake.")
+                  page.wait_for_timeout(20_000)
+
+              page.screenshot(path="app.png", full_page=True)
+              browser.close()
+          PY
+
+      - name: Save screenshot
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-screenshot
+          path: app.png
+          if-no-files-found: ignore
